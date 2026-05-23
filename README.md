@@ -153,7 +153,7 @@ The current generator pushes the board and rack constraints to the front of the 
 5. At each empty square, intersect the trie node's child mask with the precomputed cross-check mask. Branches with no legal next letter stop immediately.
 6. Emit a move only when the trie reaches a terminal word after covering the anchor and placing at least one tile.
 7. Run `Game::preview_move` on surviving candidates to keep scoring and final legality centralized.
-8. Sort generated legal moves by score, then deterministic tie-breaks.
+8. Keep either all moves or only the requested top-K moves, sorted by score and deterministic tie-breaks.
 
 The hot path is now closer to:
 
@@ -171,6 +171,8 @@ possible_letters = trie_child_mask & cross_check_mask
 ```
 
 Blank tiles are handled as separate branches when a natural tile and a blank can both represent the same letter. That preserves distinct legal moves where the blank lands on a different premium square and changes the score.
+
+For bot play and benchmarks, `MoveGenerator::generate_ranked(game, limit, compute_leaves)` keeps an exact legal-move count while retaining only the best `limit` moves. That avoids sorting and formatting huge move lists when the caller only needs the best play or a small candidate display. Leave strings are also deferred until after ranking, so discarded candidates do not pay presentation costs.
 
 ## Benchmarking
 
@@ -194,11 +196,11 @@ BASE_SEED   First game seed, default 1
 MAX_TURNS   Safety cap per game, default 500
 LEXICON     Word list path, default data/lexicons/en.txt
 OUT         Output directory, default benchmark_runs/greedy_TIMESTAMP
-TURN_PROGRESS_EVERY  Print per-turn state every N turns, default 1
-GAME_PROGRESS_EVERY  Print per-game summary every N games, default 1
+TURN_PROGRESS_EVERY  Print verbose per-turn state every N turns, default 0
+GAME_PROGRESS_EVERY  Update the progress bar every N games, default 1
 ```
 
-While the benchmark runs, it prints live progress lines with game/turn, seed, player, rack, board tiles, bag count, legal moves found, turn time, moves/sec, chosen move, score, running averages, elapsed time, and a rough ETA. Set `TURN_PROGRESS_EVERY=0` if you only want per-game summaries.
+While the benchmark runs, it updates a single progress bar with games completed, games remaining, elapsed time, ETA, average turn time, passes, and bingos. Set `TURN_PROGRESS_EVERY=N` only when you want verbose per-turn debug lines with game/turn, rack, legal moves, chosen move, score, and timing details.
 
 The benchmark writes:
 

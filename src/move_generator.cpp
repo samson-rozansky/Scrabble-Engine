@@ -4,8 +4,8 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdint>
-#include <set>
 #include <string>
 #include <unordered_set>
 
@@ -74,14 +74,54 @@ std::string move_key(const Move& move) {
     return key;
 }
 
+Move generated_place(int row, int col, Direction direction, const std::string& word,
+                     const std::vector<int>& blank_positions = {}) {
+    Move move;
+    move.type = MoveType::Place;
+    move.row = row;
+    move.col = col;
+    move.direction = direction;
+    move.word = word;
+    move.blank_positions = blank_positions;
+    return move;
+}
+
+bool better_move(const LegalMove& lhs, const LegalMove& rhs) {
+    if (lhs.score != rhs.score) {
+        return lhs.score > rhs.score;
+    }
+    if (lhs.move.word != rhs.move.word) {
+        return lhs.move.word < rhs.move.word;
+    }
+    if (lhs.move.row != rhs.move.row) {
+        return lhs.move.row < rhs.move.row;
+    }
+    if (lhs.move.col != rhs.move.col) {
+        return lhs.move.col < rhs.move.col;
+    }
+    if (lhs.move.direction != rhs.move.direction) {
+        return static_cast<int>(lhs.move.direction) < static_cast<int>(rhs.move.direction);
+    }
+    return std::ranges::lexicographical_compare(lhs.move.blank_positions, rhs.move.blank_positions);
+}
+
 } // namespace
 
 std::vector<LegalMove> MoveGenerator::generate(const Game& game, std::size_t limit) const {
-    std::vector<LegalMove> moves;
+    return generate_ranked(game, limit, true).moves;
+}
+
+MoveSearchResult MoveGenerator::generate_ranked(const Game& game, std::size_t limit,
+                                                bool compute_leaves) const {
+    MoveSearchResult search;
+    auto& moves = search.moves;
     const auto& board = game.board();
     const auto& lexicon = game.lexicon();
     const TileRack rack = game.current_player().rack;
     std::unordered_set<std::string> seen;
+    const int blank_count = rack.count_index(BlankTileIndex);
+    seen.reserve(blank_count == 0 ? 4096u : (blank_count == 1 ? 32768u : 131072u));
+    moves.reserve(limit == 0 ? 2048u : limit);
 
     std::array<std::array<std::uint32_t, BoardSize * BoardSize>, 2> cross_masks{};
     for (Direction direction : {Direction::Across, Direction::Down}) {
@@ -103,14 +143,22 @@ std::vector<LegalMove> MoveGenerator::generate(const Game& game, std::size_t lim
         if (!result.legal) {
             return;
         }
+        ++search.legal_count;
 
         LegalMove legal;
         legal.move = std::move(move);
         legal.score = result.score_delta;
-        legal.leave = leave_after(rack, legal.move, board);
         legal.words_formed = std::move(result.words_formed);
         legal.bingo = result.bingo;
-        moves.push_back(std::move(legal));
+        if (limit == 0 || moves.size() < limit) {
+            moves.push_back(std::move(legal));
+            return;
+        }
+
+        auto worst = std::ranges::max_element(moves, better_move);
+        if (worst != moves.end() && better_move(legal, *worst)) {
+            *worst = std::move(legal);
+        }
     };
 
     const auto anchors = anchor_squares(board);
@@ -120,16 +168,16 @@ std::vector<LegalMove> MoveGenerator::generate(const Game& game, std::size_t lim
             if (has_cross_neighbor(board, anchor_row, anchor_col, direction)) {
                 const auto mask = cross_masks.at(static_cast<std::size_t>(direction_index(direction)))
                                       .at(static_cast<std::size_t>(square_index(anchor_row, anchor_col)));
-                for (char letter = 'A'; letter <= 'Z'; ++letter) {
-                    const std::uint32_t letter_bit = 1u << static_cast<unsigned>(letter - 'A');
-                    if ((mask & letter_bit) == 0) {
-                        continue;
+                std::uint32_t letters = mask;
+                while (letters != 0) {
+                    const int letter_index = std::countr_zero(letters);
+                    letters &= letters - 1u;
+                    const std::string word(1, static_cast<char>('A' + letter_index));
+                    if (rack.count_index(letter_index) > 0) {
+                        add_candidate(generated_place(anchor_row, anchor_col, direction, word));
                     }
-                    if (rack.count(letter) > 0) {
-                        add_candidate(Move::place(anchor_row, anchor_col, direction, std::string(1, letter)));
-                    }
-                    if (rack.count('?') > 0) {
-                        add_candidate(Move::place(anchor_row, anchor_col, direction, std::string(1, letter), {0}));
+                    if (rack.count_index(BlankTileIndex) > 0) {
+                        add_candidate(generated_place(anchor_row, anchor_col, direction, word, {0}));
                     }
                 }
             }
@@ -171,7 +219,7 @@ std::vector<LegalMove> MoveGenerator::generate(const Game& game, std::size_t lim
                     const bool can_end_here = !in_bounds || !board.at(row, col).occupied();
                     if (!word.empty() && passed_anchor && placed_tiles > 0 && lexicon.is_terminal_node(node) &&
                         can_end_here) {
-                        add_candidate(Move::place(start_row, start_col, direction, word, blank_positions));
+                        add_candidate(generated_place(start_row, start_col, direction, word, blank_positions));
                     }
 
                     if (!in_bounds || static_cast<int>(word.size()) >= BoardSize) {
@@ -183,7 +231,7 @@ std::vector<LegalMove> MoveGenerator::generate(const Game& game, std::size_t lim
                     const int next_row = row + step.row_delta;
                     const int next_col = col + step.col_delta;
                     if (square.occupied()) {
-                        const int next = lexicon.next_node(node, square.letter);
+                        const int next = lexicon.next_node_index(node, square.letter - 'A');
                         if (next == -1) {
                             return;
                         }
@@ -205,28 +253,29 @@ std::vector<LegalMove> MoveGenerator::generate(const Game& game, std::size_t lim
                         return;
                     }
 
-                    for (char letter = 'A'; letter <= 'Z'; ++letter) {
-                        const std::uint32_t letter_bit = 1u << static_cast<unsigned>(letter - 'A');
-                        if ((mask & letter_bit) == 0) {
-                            continue;
-                        }
+                    std::uint32_t letters = mask;
+                    while (letters != 0) {
+                        const int letter_index = std::countr_zero(letters);
+                        letters &= letters - 1u;
+                        const char letter = static_cast<char>('A' + letter_index);
+                        const int next = lexicon.next_node_index(node, letter_index);
 
-                        if (remaining_rack.count(letter) > 0) {
+                        if (remaining_rack.count_index(letter_index) > 0) {
                             TileRack next_rack = remaining_rack;
-                            next_rack.remove(letter);
+                            next_rack.remove_index(letter_index);
                             word.push_back(letter);
-                            self(self, next_row, next_col, lexicon.next_node(node, letter), next_rack,
+                            self(self, next_row, next_col, next, next_rack,
                                  placed_tiles + 1, passed_anchor || current_is_anchor);
                             word.pop_back();
                         }
 
-                        if (remaining_rack.count('?') > 0) {
+                        if (remaining_rack.count_index(BlankTileIndex) > 0) {
                             TileRack next_rack = remaining_rack;
-                            next_rack.remove('?');
+                            next_rack.remove_index(BlankTileIndex);
                             const int blank_position = static_cast<int>(word.size());
                             word.push_back(letter);
                             blank_positions.push_back(blank_position);
-                            self(self, next_row, next_col, lexicon.next_node(node, letter), next_rack,
+                            self(self, next_row, next_col, next, next_rack,
                                  placed_tiles + 1, passed_anchor || current_is_anchor);
                             blank_positions.pop_back();
                             word.pop_back();
@@ -239,29 +288,13 @@ std::vector<LegalMove> MoveGenerator::generate(const Game& game, std::size_t lim
         }
     }
 
-    std::ranges::sort(moves, [](const LegalMove& lhs, const LegalMove& rhs) {
-        if (lhs.score != rhs.score) {
-            return lhs.score > rhs.score;
+    std::ranges::sort(moves, better_move);
+    if (compute_leaves) {
+        for (auto& move : moves) {
+            move.leave = leave_after(rack, move.move, board);
         }
-        if (lhs.move.word != rhs.move.word) {
-            return lhs.move.word < rhs.move.word;
-        }
-        if (lhs.move.row != rhs.move.row) {
-            return lhs.move.row < rhs.move.row;
-        }
-        if (lhs.move.col != rhs.move.col) {
-            return lhs.move.col < rhs.move.col;
-        }
-        if (lhs.move.direction != rhs.move.direction) {
-            return static_cast<int>(lhs.move.direction) < static_cast<int>(rhs.move.direction);
-        }
-        return std::ranges::lexicographical_compare(lhs.move.blank_positions, rhs.move.blank_positions);
-    });
-
-    if (limit > 0 && moves.size() > limit) {
-        moves.resize(limit);
     }
-    return moves;
+    return search;
 }
 
 std::vector<std::pair<int, int>> MoveGenerator::anchor_squares(const Board& board) const {
@@ -324,17 +357,16 @@ std::string MoveGenerator::leave_after(const TileRack& rack, const Move& move,
                                        const Board& board) const {
     TileRack leave = rack;
     const Step step = step_for(move.direction);
-    const std::set<int> blanks(move.blank_positions.begin(), move.blank_positions.end());
     for (int i = 0; i < static_cast<int>(move.word.size()); ++i) {
         const int row = move.row + step.row_delta * i;
         const int col = move.col + step.col_delta * i;
         if (board.at(row, col).occupied()) {
             continue;
         }
-        if (blanks.find(i) != blanks.end()) {
-            leave.remove('?');
+        if (std::ranges::find(move.blank_positions, i) != move.blank_positions.end()) {
+            leave.remove_index(BlankTileIndex);
         } else {
-            leave.remove(move.word.at(static_cast<std::size_t>(i)));
+            leave.remove_index(move.word.at(static_cast<std::size_t>(i)) - 'A');
         }
     }
     return leave.to_string();

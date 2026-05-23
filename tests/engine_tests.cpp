@@ -179,6 +179,13 @@ void test_move_generator_helpers_and_output() {
     CHECK((mask & (1u << ('B' - 'A'))) == 0);
 
     const auto moves = generator.generate(game, 20);
+    const auto best_only = generator.generate_ranked(game, 1, false);
+    CHECK_EQ(best_only.moves.size(), static_cast<std::size_t>(1));
+    CHECK(best_only.legal_count >= moves.size());
+    CHECK_EQ(best_only.moves.front().score, moves.front().score);
+    CHECK_EQ(best_only.moves.front().move.word, moves.front().move.word);
+    CHECK(best_only.moves.front().leave.empty());
+
     bool found_ax = false;
     for (const auto& move : moves) {
         if (move.move.word == "AX" && move.move.row == 6 && move.move.col == 7 &&

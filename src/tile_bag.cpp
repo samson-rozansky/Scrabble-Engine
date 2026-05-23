@@ -11,6 +11,13 @@ int TileRack::count(char tile) const {
     if (index < 0) {
         return 0;
     }
+    return count_index(index);
+}
+
+int TileRack::count_index(int index) const {
+    if (index < 0 || index > BlankTileIndex) {
+        return 0;
+    }
     return counts_.at(static_cast<std::size_t>(index));
 }
 
@@ -50,7 +57,11 @@ int TileRack::remaining_score() const {
 
 bool TileRack::remove(char tile) {
     const int index = tile_index(tile);
-    if (index < 0 || counts_.at(static_cast<std::size_t>(index)) == 0) {
+    return remove_index(index);
+}
+
+bool TileRack::remove_index(int index) {
+    if (index < 0 || index > BlankTileIndex || counts_.at(static_cast<std::size_t>(index)) == 0) {
         return false;
     }
     --counts_.at(static_cast<std::size_t>(index));
@@ -70,7 +81,7 @@ bool TileRack::remove_tiles(std::string_view tiles) {
 
 void TileRack::add(char tile) {
     const int index = tile_index(tile);
-    if (index < 0) {
+    if (index < 0 || index > BlankTileIndex) {
         throw std::invalid_argument("invalid tile");
     }
     ++counts_.at(static_cast<std::size_t>(index));

@@ -18,6 +18,7 @@ public:
     [[nodiscard]] bool has_prefix(std::string_view prefix) const;
     [[nodiscard]] int root_node() const { return 0; }
     [[nodiscard]] int next_node(int node, char letter) const;
+    [[nodiscard]] int next_node_index(int node, int letter_index) const;
     [[nodiscard]] bool is_terminal_node(int node) const;
     [[nodiscard]] std::uint32_t child_mask(int node) const;
     [[nodiscard]] std::size_t size() const { return words_.size(); }

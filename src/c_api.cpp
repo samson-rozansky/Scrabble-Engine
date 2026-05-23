@@ -106,16 +106,16 @@ void serialize_moves(const std::vector<scrabble::LegalMove>& moves, std::size_t 
 }
 
 void print_bot_thinking(const std::vector<scrabble::LegalMove>& moves, std::size_t display_limit,
-                        double elapsed_ms) {
+                        double elapsed_ms, std::size_t legal_count) {
     const double seconds = elapsed_ms / 1000.0;
-    const double moves_per_second = seconds > 0.0 ? static_cast<double>(moves.size()) / seconds : 0.0;
+    const double moves_per_second = seconds > 0.0 ? static_cast<double>(legal_count) / seconds : 0.0;
     const std::size_t count = std::min(display_limit, moves.size());
 
-    std::cout << "\n[bot-think] generated " << moves.size() << " legal moves in "
+    std::cout << "\n[bot-think] generated " << legal_count << " legal moves in "
               << std::fixed << std::setprecision(2) << elapsed_ms << " ms"
               << " (" << std::setprecision(1) << moves_per_second << " moves/sec)\n";
 
-    if (moves.empty()) {
+    if (legal_count == 0) {
         std::cout << "[bot-think] no legal moves; passing\n" << std::flush;
         return;
     }
@@ -261,11 +261,12 @@ int scrabble_apply_best_move(ScrabbleGameHandle* handle, int* score_out, char* r
     }
 
     const auto started = std::chrono::steady_clock::now();
-    const auto moves = handle->generator.generate(*handle->game, 0);
+    const auto search = handle->generator.generate_ranked(*handle->game, 50, true);
     const auto finished = std::chrono::steady_clock::now();
     const auto elapsed_ms = std::chrono::duration<double, std::milli>(finished - started).count();
-    print_bot_thinking(moves, 50, elapsed_ms);
-    if (moves.empty()) {
+    const auto& moves = search.moves;
+    print_bot_thinking(moves, 50, elapsed_ms, search.legal_count);
+    if (search.legal_count == 0) {
         const auto result = handle->game->apply_move(scrabble::Move::pass());
         copy_text("Bot passed: no legal moves", result_out, result_out_len);
         return result.legal ? 1 : 0;
@@ -307,19 +308,21 @@ int scrabble_apply_best_move_with_candidates(ScrabbleGameHandle* handle, int dis
     }
 
     const auto started = std::chrono::steady_clock::now();
-    const auto moves = handle->generator.generate(*handle->game, 0);
+    const auto display_count = display_limit <= 0 ? 50u : static_cast<std::size_t>(display_limit);
+    const auto search = handle->generator.generate_ranked(*handle->game, display_count, true);
     const auto finished = std::chrono::steady_clock::now();
     const auto elapsed_ms = std::chrono::duration<double, std::milli>(finished - started).count();
-    print_bot_thinking(moves, display_limit <= 0 ? 50u : static_cast<std::size_t>(display_limit), elapsed_ms);
+    const auto& moves = search.moves;
+    print_bot_thinking(moves, display_count, elapsed_ms, search.legal_count);
     if (candidate_count_out != nullptr) {
-        *candidate_count_out = static_cast<int>(moves.size());
+        *candidate_count_out = static_cast<int>(search.legal_count);
     }
 
     std::ostringstream serialized;
-    serialize_moves(moves, display_limit <= 0 ? 50u : static_cast<std::size_t>(display_limit), serialized);
+    serialize_moves(moves, display_count, serialized);
     copy_text(serialized.str(), candidates_out, candidates_out_len);
 
-    if (moves.empty()) {
+    if (search.legal_count == 0) {
         const auto result = handle->game->apply_move(scrabble::Move::pass());
         copy_text("Bot passed: no legal moves", result_out, result_out_len);
         return result.legal ? 1 : 0;

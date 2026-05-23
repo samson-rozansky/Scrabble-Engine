@@ -79,10 +79,14 @@ bool Lexicon::has_prefix(std::string_view prefix) const {
 
 int Lexicon::next_node(int node, char letter) const {
     const int edge = normalize_letter(letter) - 'A';
-    if (node < 0 || node >= static_cast<int>(nodes_.size()) || edge < 0 || edge >= AlphabetSize) {
+    return next_node_index(node, edge);
+}
+
+int Lexicon::next_node_index(int node, int letter_index) const {
+    if (node < 0 || node >= static_cast<int>(nodes_.size()) || letter_index < 0 || letter_index >= AlphabetSize) {
         return -1;
     }
-    return nodes_.at(static_cast<std::size_t>(node)).child.at(static_cast<std::size_t>(edge));
+    return nodes_.at(static_cast<std::size_t>(node)).child.at(static_cast<std::size_t>(letter_index));
 }
 
 bool Lexicon::is_terminal_node(int node) const {

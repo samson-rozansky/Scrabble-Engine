@@ -13,6 +13,7 @@ namespace scrabble {
 class TileRack {
 public:
     [[nodiscard]] int count(char tile) const;
+    [[nodiscard]] int count_index(int index) const;
     [[nodiscard]] int size() const { return size_; }
     [[nodiscard]] bool empty() const { return size_ == 0; }
     [[nodiscard]] bool contains_tiles(std::string_view tiles) const;
@@ -20,6 +21,7 @@ public:
     [[nodiscard]] int remaining_score() const;
 
     bool remove(char tile);
+    bool remove_index(int index);
     bool remove_tiles(std::string_view tiles);
     void add(char tile);
     void add_tiles(std::string_view tiles);

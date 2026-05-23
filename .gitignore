@@ -1,4 +1,5 @@
 build/
+build-*/
 benchmark_runs/
 data/lexicons/
 .DS_Store

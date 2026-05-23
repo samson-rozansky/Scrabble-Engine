@@ -26,7 +26,7 @@ struct Options {
     std::uint32_t base_seed = 1;
     int max_turns = 500;
     int progress_every = 1;
-    int turn_progress_every = 1;
+    int turn_progress_every = 0;
 };
 
 struct TurnRecord {
@@ -199,6 +199,43 @@ void print_turn_progress(const Options& options, const SuiteStats& stats, const 
               << '\n';
 }
 
+void print_game_progress_bar(const Options& options, const SuiteStats& stats, const GameRecord& latest_game,
+                             const Clock::time_point& suite_started, bool final) {
+    constexpr int BarWidth = 32;
+    const int completed = stats.games_completed;
+    const int remaining = std::max(0, options.games - completed);
+    const double fraction = options.games > 0
+                                ? std::clamp(static_cast<double>(completed) / static_cast<double>(options.games),
+                                             0.0, 1.0)
+                                : 1.0;
+    const int filled = static_cast<int>(fraction * static_cast<double>(BarWidth) + 0.5);
+    const double elapsed = std::chrono::duration<double>(Clock::now() - suite_started).count();
+    const double eta = completed > 0 ? elapsed * static_cast<double>(remaining) / static_cast<double>(completed) : 0.0;
+    const double avg_turn_ms = stats.turns_completed > 0
+                                   ? stats.elapsed_ms_total / static_cast<double>(stats.turns_completed)
+                                   : 0.0;
+
+    std::cout << '\r'
+              << '[';
+    for (int i = 0; i < BarWidth; ++i) {
+        std::cout << (i < filled ? '=' : ' ');
+    }
+    std::cout << "] "
+              << std::setw(3) << static_cast<int>(fraction * 100.0 + 0.5) << "% "
+              << "games " << completed << "/" << options.games
+              << " remaining=" << remaining
+              << " elapsed=" << format_duration(elapsed)
+              << " eta=" << format_duration(eta)
+              << " avg_turn_ms=" << std::fixed << std::setprecision(2) << avg_turn_ms
+              << " latest_turns=" << latest_game.turns
+              << " passes=" << stats.passes
+              << " bingos=" << stats.bingos
+              << "        " << std::flush;
+    if (final) {
+        std::cout << '\n';
+    }
+}
+
 Options parse_args(int argc, char** argv) {
     Options options;
     for (int i = 1; i < argc; ++i) {
@@ -233,9 +270,9 @@ Options parse_args(int argc, char** argv) {
                 << "  --games N            Number of games (default 1000)\n"
                 << "  --base-seed N        Seed for game 0; game N uses base-seed + N (default 1)\n"
                 << "  --max-turns N        Safety cap per game (default 500)\n"
-                << "  --progress-every N   Print progress every N games (default 1)\n"
+                << "  --progress-every N   Update progress bar every N games; 0 disables (default 1)\n"
                 << "  --turn-progress-every N\n"
-                << "                       Print per-turn state every N turns; 0 disables (default 1)\n"
+                << "                       Print verbose per-turn state every N turns; 0 disables (default 0)\n"
                 << "  --out DIR            Output directory (default benchmark_runs/latest)\n\n"
                 << "Outputs:\n"
                 << "  DIR/turns.csv        Per-turn timing/candidate/chosen-move rows\n"
@@ -252,8 +289,8 @@ Options parse_args(int argc, char** argv) {
     if (options.max_turns <= 0) {
         throw std::invalid_argument("--max-turns must be positive");
     }
-    if (options.progress_every <= 0) {
-        options.progress_every = options.games + 1;
+    if (options.progress_every < 0) {
+        options.progress_every = 0;
     }
     if (options.turn_progress_every < 0) {
         options.turn_progress_every = 0;
@@ -355,22 +392,22 @@ int main(int argc, char** argv) {
                 turn.rack_before = game.current_player().rack.to_string();
 
                 const auto started = Clock::now();
-                const auto moves = generator.generate(game, 0);
+                const auto search = generator.generate_ranked(game, 1, false);
                 const auto finished = Clock::now();
                 turn.elapsed_ms = std::chrono::duration<double, std::milli>(finished - started).count();
-                turn.legal_moves = static_cast<int>(moves.size());
+                turn.legal_moves = static_cast<int>(search.legal_count);
                 turn.moves_per_second = turn.elapsed_ms > 0.0
                                             ? static_cast<double>(turn.legal_moves) / (turn.elapsed_ms / 1000.0)
                                             : 0.0;
 
                 scrabble::MoveResult result;
-                if (moves.empty()) {
+                if (search.legal_count == 0) {
                     turn.move_type = "pass";
                     result = game.apply_move(scrabble::Move::pass());
                     ++game_record.passes;
                     hash_append(game_record.trace_hash, "pass");
                 } else {
-                    const auto& best = moves.front();
+                    const auto& best = search.moves.front();
                     turn.move_type = "place";
                     turn.coord = coord_for(best.move);
                     turn.direction = scrabble::to_string(best.move.direction);
@@ -413,6 +450,9 @@ int main(int argc, char** argv) {
 
                 if (options.turn_progress_every > 0 &&
                     suite_stats.turns_completed % options.turn_progress_every == 0) {
+                    if (suite_stats.games_completed > 0) {
+                        std::cout << '\n';
+                    }
                     print_turn_progress(options, suite_stats, turn, suite_started);
                 }
             }
@@ -434,21 +474,12 @@ int main(int argc, char** argv) {
             write_game(games_out, game_record);
             ++suite_stats.games_completed;
 
-            if ((game_index + 1) % options.progress_every == 0 || game_index + 1 == options.games) {
-                const auto elapsed = std::chrono::duration<double>(Clock::now() - suite_started).count();
-                const double avg_turn_ms = suite_stats.turns_completed > 0
-                                               ? suite_stats.elapsed_ms_total /
-                                                     static_cast<double>(suite_stats.turns_completed)
-                                               : 0.0;
-                std::cout << "[game] completed " << (game_index + 1) << "/" << options.games
-                          << " games in " << std::fixed << std::setprecision(1) << elapsed << "s"
-                          << " latest_turns=" << game_record.turns
-                          << " latest_avg_turn_ms=" << std::setprecision(2) << game_record.avg_turn_elapsed_ms
-                          << " running_turns=" << suite_stats.turns_completed
-                          << " running_avg_turn_ms=" << avg_turn_ms
-                          << " passes=" << suite_stats.passes
-                          << " bingos=" << suite_stats.bingos
-                          << '\n';
+            const bool should_print_progress = options.progress_every > 0 &&
+                                               ((game_index + 1) % options.progress_every == 0 ||
+                                                game_index + 1 == options.games);
+            if (should_print_progress) {
+                print_game_progress_bar(options, suite_stats, game_record, suite_started,
+                                        game_index + 1 == options.games);
             }
         }
 

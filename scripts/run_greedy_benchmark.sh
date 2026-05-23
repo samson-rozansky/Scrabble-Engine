@@ -15,9 +15,9 @@ Environment variables:
   LEXICON     Newline-delimited word list. Default: data/lexicons/en.txt
   OUT         Output directory. Default: benchmark_runs/greedy_TIMESTAMP
   TURN_PROGRESS_EVERY
-              Print per-turn state every N turns. 0 disables. Default: 1
+              Print verbose per-turn state every N turns. 0 disables. Default: 0
   GAME_PROGRESS_EVERY
-              Print per-game summary every N games. Default: 1
+              Update the progress bar every N games. 0 disables. Default: 1
 
 Outputs:
   OUT/turns.csv
@@ -36,7 +36,7 @@ BASE_SEED="${BASE_SEED:-1}"
 MAX_TURNS="${MAX_TURNS:-500}"
 LEXICON="${LEXICON:-data/lexicons/en.txt}"
 OUT="${OUT:-benchmark_runs/greedy_$(date +%Y%m%d_%H%M%S)}"
-TURN_PROGRESS_EVERY="${TURN_PROGRESS_EVERY:-1}"
+TURN_PROGRESS_EVERY="${TURN_PROGRESS_EVERY:-0}"
 GAME_PROGRESS_EVERY="${GAME_PROGRESS_EVERY:-1}"
 
 cd "$REPO_ROOT"
