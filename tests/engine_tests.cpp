@@ -189,6 +189,48 @@ void test_move_generator_helpers_and_output() {
     CHECK(found_ax);
 }
 
+void test_move_generator_one_tile_cross_play() {
+    const auto lexicon = make_lexicon();
+    auto game = make_game(lexicon, {"HELLOAB", "AXCDEFG"});
+    scrabble::MoveGenerator generator;
+
+    CHECK(game.apply_move(scrabble::Move::place(7, 7, scrabble::Direction::Across, "HELLO")).legal);
+
+    const auto moves = generator.generate(game, 0);
+    bool found_single_a = false;
+    for (const auto& move : moves) {
+        if (move.move.word == "A" && move.move.row == 6 && move.move.col == 7 &&
+            move.move.direction == scrabble::Direction::Across && move.score == 5) {
+            found_single_a = true;
+        }
+    }
+    CHECK(found_single_a);
+}
+
+void test_move_generator_blank_variants() {
+    scrabble::Lexicon lexicon;
+    lexicon.insert("AAAAA");
+    auto game = make_game(lexicon, {"AAAA?BC", "DEFGHIJ"});
+    scrabble::MoveGenerator generator;
+
+    const auto moves = generator.generate(game, 0);
+    bool found_blank_on_double_letter = false;
+    bool found_blank_away_from_double_letter = false;
+    for (const auto& move : moves) {
+        if (move.move.word == "AAAAA" && move.move.row == 7 && move.move.col == 3 &&
+            move.move.direction == scrabble::Direction::Across) {
+            if (move.move.blank_positions == std::vector<int>{0} && move.score == 8) {
+                found_blank_on_double_letter = true;
+            }
+            if (move.move.blank_positions == std::vector<int>{4} && move.score == 10) {
+                found_blank_away_from_double_letter = true;
+            }
+        }
+    }
+    CHECK(found_blank_on_double_letter);
+    CHECK(found_blank_away_from_double_letter);
+}
+
 } // namespace
 
 int main() {
@@ -203,6 +245,8 @@ int main() {
         {"exchange and scoreless end", test_exchange_and_scoreless_end},
         {"bingo scoring", test_bingo_scoring},
         {"move generator", test_move_generator_helpers_and_output},
+        {"move generator one tile cross play", test_move_generator_one_tile_cross_play},
+        {"move generator blank variants", test_move_generator_blank_variants},
     };
 
     for (const auto& test : tests) {

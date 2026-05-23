@@ -8,14 +8,14 @@ A C++20 Scrabble-like rules engine with a browser GUI, simple greedy bots, and a
 - Tile bag, racks, deterministic seeding, pass/exchange/play flow, bingo bonus, blank tiles, rack refill, and final rack penalties.
 - Pluggable newline-delimited lexicon loading.
 - Trie-backed word lookup.
-- Correctness-first legal move generation with stable greedy tie-breaking.
+- Anchor-driven legal move generation with cross-check pruning and stable greedy tie-breaking.
 - Browser GUI for human/manual play, bot-vs-human play, and bot-vs-bot play.
 - Terminal CLI for quick manual testing.
 - C API bridge for Python and future non-C++ clients.
 - Deterministic greedy-vs-greedy benchmark runner with CSV output and an HTML graph report.
 - CTest coverage for scoring, legality, exchanges, blanks, cross words, generator helpers, and game-end behavior.
 
-The current move generator is deliberately simple and correctness-oriented. With a large dictionary, greedy bot turns can take seconds. That is expected for now and is exactly what the benchmark tools are meant to measure before replacing the generator with a GADDAG/KWG-style implementation.
+The current move generator walks the lexicon trie from board anchor squares and prunes empty squares with cross-check masks. It is still simpler than a production GADDAG/KWG generator, but it avoids the old full-dictionary/full-board brute-force scan.
 
 ## Repository Layout
 
@@ -134,6 +134,44 @@ Use lowercase letters in a `play` word to mark blank tiles.
 
 They are intentionally separate labels so future trained or heuristic bots can replace either slot without changing the UI.
 
+## Legal Move Generation
+
+`MoveGenerator::generate(game)` uses an anchor-driven trie search. The old implementation tried every dictionary word at every board start in both directions, then called `Game::preview_move` to reject almost all candidates. That shape was roughly:
+
+```text
+O(dictionary_words * directions * board_squares * word_length)
+```
+
+With a tournament-size lexicon, that meant millions of doomed placement attempts per turn.
+
+The current generator pushes the board and rack constraints to the front of the search:
+
+1. Precompute cross-check masks for every empty square in both directions. A mask is a 26-bit set of letters that can legally be placed on that square without making an invalid perpendicular word.
+2. Find anchor squares: empty squares adjacent to existing tiles, or the center square on the opening move.
+3. For each anchor and direction, try possible main-word start offsets that could cover the anchor.
+4. Walk the lexicon trie from that start square while consuming rack tiles and existing board letters.
+5. At each empty square, intersect the trie node's child mask with the precomputed cross-check mask. Branches with no legal next letter stop immediately.
+6. Emit a move only when the trie reaches a terminal word after covering the anchor and placing at least one tile.
+7. Run `Game::preview_move` on surviving candidates to keep scoring and final legality centralized.
+8. Sort generated legal moves by score, then deterministic tie-breaks.
+
+The hot path is now closer to:
+
+```text
+O(board_squares * directions * cross_check_cost)
++ O(anchors * directions * start_offsets * rack-reachable trie branches)
+```
+
+The important shift is that generation no longer scales directly with the number of dictionary words. It mostly scales with the number of anchor squares and the trie branches reachable from the current rack, existing board letters, and cross-check constraints.
+
+The trie stores a cached 26-bit child mask per node so the generator can test possible next letters with a single bitwise intersection:
+
+```text
+possible_letters = trie_child_mask & cross_check_mask
+```
+
+Blank tiles are handled as separate branches when a natural tile and a blank can both represent the same letter. That preserves distinct legal moves where the blank lands on a different premium square and changes the score.
+
 ## Benchmarking
 
 Run deterministic greedy-vs-greedy games and generate an HTML graph report:
@@ -179,21 +217,21 @@ Important C++ boundaries:
 - `Game::preview_move(move)` validates and scores without mutation.
 - `Game::apply_move(move)` mutates the game state.
 - `MoveGenerator::generate(game)` returns legal candidate moves with scores and leaves.
-- `MoveGenerator::anchor_squares` and `MoveGenerator::cross_check_mask` expose primitives needed for a future optimized generator.
+- `MoveGenerator::anchor_squares` and `MoveGenerator::cross_check_mask` expose the same primitives used by the optimized generator.
 - `scrabble_c_api` exposes an opaque C ABI used by Python.
 
 The current Python GUI uses `ctypes` against `scrabble_c_api`. Future training code can either keep using this C ABI for simple orchestration or move to `pybind11` once the core engine stabilizes.
 
 ## Current Limitations
 
-- Move generation is brute-force over the lexicon and board placements. It is correct enough for this milestone, but slow with large word lists.
+- Move generation is optimized around anchors and cross checks, but it is not yet a compact GADDAG/KWG implementation.
 - Greedy bots only maximize immediate score. They do not evaluate rack leave, board defense, win probability, simulations, or endgames.
 - No official Scrabble/NWL/CSW list is bundled because those word lists have licensing restrictions.
 - The browser GUI is for inspection and manual play, not high-throughput training.
 
 ## Next Good Steps
 
-- Replace correctness-first move generation with a GADDAG/KWG-style anchor and cross-check generator.
+- Replace the trie-backed generator with a compact GADDAG/KWG representation.
 - Add leave-value evaluation so greedy scoring can become equity scoring.
 - Add a fast self-play runner that records training examples.
 - Add Python bindings/data export for policy-value model experiments.
