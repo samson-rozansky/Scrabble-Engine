@@ -18,6 +18,8 @@ Environment variables:
               Print verbose per-turn state every N turns. 0 disables. Default: 0
   GAME_PROGRESS_EVERY
               Update the progress bar every N games. 0 disables. Default: 1
+  MOVE_THREADS
+              Move generator worker threads. Capped at 4. 0 auto. Default: 0
 
 Outputs:
   OUT/turns.csv
@@ -38,6 +40,7 @@ LEXICON="${LEXICON:-data/lexicons/en.txt}"
 OUT="${OUT:-benchmark_runs/greedy_$(date +%Y%m%d_%H%M%S)}"
 TURN_PROGRESS_EVERY="${TURN_PROGRESS_EVERY:-0}"
 GAME_PROGRESS_EVERY="${GAME_PROGRESS_EVERY:-1}"
+MOVE_THREADS="${MOVE_THREADS:-0}"
 
 cd "$REPO_ROOT"
 
@@ -48,6 +51,7 @@ cmake --build build --target greedy_benchmark
   --games "$GAMES" \
   --base-seed "$BASE_SEED" \
   --max-turns "$MAX_TURNS" \
+  --threads "$MOVE_THREADS" \
   --turn-progress-every "$TURN_PROGRESS_EVERY" \
   --progress-every "$GAME_PROGRESS_EVERY" \
   --out "$OUT"

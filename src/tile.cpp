@@ -47,11 +47,14 @@ int letter_score(char letter) {
         1, 3, 3, 2, 1, 4, 2, 4, 1, 8, 5, 1, 3,
         1, 1, 3, 10, 1, 1, 1, 1, 4, 4, 8, 4, 10,
     };
+    if (letter >= 'A' && letter <= 'Z') {
+        return scores[static_cast<std::size_t>(letter - 'A')];
+    }
     const int index = tile_index(letter);
     if (index < 0 || index >= AlphabetSize) {
         return 0;
     }
-    return scores.at(static_cast<std::size_t>(index));
+    return scores[static_cast<std::size_t>(index)];
 }
 
 std::array<int, 27> standard_tile_distribution() {
@@ -100,4 +103,3 @@ std::string normalize_tiles(std::string_view tiles) {
 }
 
 } // namespace scrabble
-

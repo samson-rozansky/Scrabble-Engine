@@ -29,6 +29,7 @@ python/scrabble_gui.py   Legacy Tkinter GUI, not recommended on macOS 26
 scripts/run_web_gui.sh   Launch the browser GUI
 scripts/run_greedy_benchmark.sh Build/run benchmark and generate report
 scripts/plot_benchmark.py Generate benchmark HTML graphs from CSV
+scripts/run_thread_scaling_benchmark.sh Run thread-count timing comparison
 tests/                   C++ tests and tiny test lexicon
 data/lexicons/           Local dictionaries, ignored by git
 benchmark_runs/          Local benchmark outputs, ignored by git
@@ -152,7 +153,7 @@ The current generator pushes the board and rack constraints to the front of the 
 4. Walk the lexicon trie from that start square while consuming rack tiles and existing board letters.
 5. At each empty square, intersect the trie node's child mask with the precomputed cross-check mask. Branches with no legal next letter stop immediately.
 6. Emit a move only when the trie reaches a terminal word after covering the anchor and placing at least one tile.
-7. Run `Game::preview_move` on surviving candidates to keep scoring and final legality centralized.
+7. Score generated candidates directly from cached board and cross-check state, including premium squares, cross words, blanks, bingos, and full-main-word boundary checks.
 8. Keep either all moves or only the requested top-K moves, sorted by score and deterministic tie-breaks.
 
 The hot path is now closer to:
@@ -172,7 +173,9 @@ possible_letters = trie_child_mask & cross_check_mask
 
 Blank tiles are handled as separate branches when a natural tile and a blank can both represent the same letter. That preserves distinct legal moves where the blank lands on a different premium square and changes the score.
 
-For bot play and benchmarks, `MoveGenerator::generate_ranked(game, limit, compute_leaves)` keeps an exact legal-move count while retaining only the best `limit` moves. That avoids sorting and formatting huge move lists when the caller only needs the best play or a small candidate display. Leave strings are also deferred until after ranking, so discarded candidates do not pay presentation costs.
+For bot play and benchmarks, `MoveGenerator::generate_ranked(game, limit, compute_leaves, thread_count)` keeps an exact legal-move count while retaining only the best `limit` moves. That avoids sorting and formatting huge move lists when the caller only needs the best play or a small candidate display. Leave strings are also deferred until after ranking, so discarded candidates do not pay presentation costs.
+
+The generator currently caps `thread_count` at 4. Parallel search uses a lock-free hot path: workers claim anchor/direction jobs from an atomic counter and write to per-worker candidate partitions, then the caller merges those partitions deterministically after the workers finish.
 
 ## Benchmarking
 
@@ -198,6 +201,7 @@ LEXICON     Word list path, default data/lexicons/en.txt
 OUT         Output directory, default benchmark_runs/greedy_TIMESTAMP
 TURN_PROGRESS_EVERY  Print verbose per-turn state every N turns, default 0
 GAME_PROGRESS_EVERY  Update the progress bar every N games, default 1
+MOVE_THREADS  Move generator worker threads; capped at 4, 0 auto, default 0
 ```
 
 While the benchmark runs, it updates a single progress bar with games completed, games remaining, elapsed time, ETA, average turn time, passes, and bingos. Set `TURN_PROGRESS_EVERY=N` only when you want verbose per-turn debug lines with game/turn, rack, legal moves, chosen move, score, and timing details.
@@ -209,6 +213,14 @@ The benchmark writes:
 - `index.html`: graphs for average moves/sec per turn, average time per turn, average legal candidates per turn, pass rate, board fill, and game total search-time distribution.
 
 Each game uses seed `BASE_SEED + game_index`, so starting racks and tile draws are reproducible. If two greedy implementations use the same rules and tie-break, their chosen-move sequence should match for the same seeds. Compare `trace_hash` first; if hashes match, timing is the meaningful difference.
+
+To compare move-generation thread counts, run:
+
+```sh
+GAMES=50 MIN_THREADS=1 MAX_THREADS=4 ./scripts/run_thread_scaling_benchmark.sh
+```
+
+This runs deterministic games for the requested thread-count range and writes one report at `OUT/index.html`. The graph's X axis is turn number and the Y axis is the average milliseconds spent finding the best move. The script also writes `thread_turn_averages.csv` with the aggregated values used by the graph and `thread_scaling.svg` as a standalone graph.
 
 ## Engine/API Shape
 

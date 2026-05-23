@@ -38,14 +38,14 @@ const Square& Board::at(int row, int col) const {
     if (!in_bounds(row, col)) {
         throw std::out_of_range("board coordinate out of bounds");
     }
-    return squares_.at(static_cast<std::size_t>(index(row, col)));
+    return squares_[static_cast<std::size_t>(index(row, col))];
 }
 
 Square& Board::at(int row, int col) {
     if (!in_bounds(row, col)) {
         throw std::out_of_range("board coordinate out of bounds");
     }
-    return squares_.at(static_cast<std::size_t>(index(row, col)));
+    return squares_[static_cast<std::size_t>(index(row, col))];
 }
 
 bool Board::empty() const {
@@ -160,4 +160,3 @@ char premium_marker(Premium premium) {
 }
 
 } // namespace scrabble
-

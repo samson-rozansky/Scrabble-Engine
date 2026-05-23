@@ -47,6 +47,19 @@ scrabble::Game make_game(const scrabble::Lexicon& lexicon, std::vector<std::stri
     return scrabble::Game(lexicon, config);
 }
 
+bool same_legal_move(const scrabble::LegalMove& lhs, const scrabble::LegalMove& rhs) {
+    return lhs.score == rhs.score &&
+           lhs.move.type == rhs.move.type &&
+           lhs.move.row == rhs.move.row &&
+           lhs.move.col == rhs.move.col &&
+           lhs.move.direction == rhs.move.direction &&
+           lhs.move.word == rhs.move.word &&
+           lhs.move.blank_positions == rhs.move.blank_positions &&
+           lhs.leave == rhs.leave &&
+           lhs.words_formed == rhs.words_formed &&
+           lhs.bingo == rhs.bingo;
+}
+
 void test_board_premiums() {
     CHECK(scrabble::standard_premium_at(7, 7) == scrabble::Premium::DoubleWord);
     CHECK(scrabble::standard_premium_at(0, 0) == scrabble::Premium::TripleWord);
@@ -186,6 +199,24 @@ void test_move_generator_helpers_and_output() {
     CHECK_EQ(best_only.moves.front().move.word, moves.front().move.word);
     CHECK(best_only.moves.front().leave.empty());
 
+    const auto serial_all = generator.generate_ranked(game, 0, true, 1);
+    const auto parallel_all = generator.generate_ranked(game, 0, true, 4);
+    CHECK_EQ(serial_all.legal_count, serial_all.moves.size());
+    CHECK_EQ(parallel_all.legal_count, serial_all.legal_count);
+    CHECK_EQ(parallel_all.moves.size(), serial_all.moves.size());
+    CHECK_EQ(parallel_all.legal_count, parallel_all.moves.size());
+    for (std::size_t i = 0; i < serial_all.moves.size(); ++i) {
+        CHECK(same_legal_move(parallel_all.moves.at(i), serial_all.moves.at(i)));
+    }
+
+    const auto serial_top = generator.generate_ranked(game, 20, true, 1);
+    const auto parallel_top = generator.generate_ranked(game, 20, true, 4);
+    CHECK_EQ(parallel_top.legal_count, serial_top.legal_count);
+    CHECK_EQ(parallel_top.moves.size(), serial_top.moves.size());
+    for (std::size_t i = 0; i < serial_top.moves.size(); ++i) {
+        CHECK(same_legal_move(parallel_top.moves.at(i), serial_top.moves.at(i)));
+    }
+
     bool found_ax = false;
     for (const auto& move : moves) {
         if (move.move.word == "AX" && move.move.row == 6 && move.move.col == 7 &&
@@ -212,6 +243,22 @@ void test_move_generator_one_tile_cross_play() {
         }
     }
     CHECK(found_single_a);
+}
+
+void test_move_generator_rejects_truncated_single_tile_main_word() {
+    const auto lexicon = make_lexicon();
+    auto game = make_game(lexicon, {"HIAAAAA", "QBCDEFG"});
+    scrabble::MoveGenerator generator;
+
+    CHECK(game.apply_move(scrabble::Move::place(7, 7, scrabble::Direction::Across, "HI")).legal);
+    CHECK(game.apply_move(scrabble::Move::place(6, 8, scrabble::Direction::Down, "QI")).legal);
+
+    const auto moves = generator.generate(game, 0);
+    for (const auto& move : moves) {
+        CHECK(game.preview_move(move.move).legal);
+        CHECK(!(move.move.word == "A" && move.move.row == 6 && move.move.col == 7 &&
+                move.move.direction == scrabble::Direction::Across));
+    }
 }
 
 void test_move_generator_blank_variants() {
@@ -253,6 +300,8 @@ int main() {
         {"bingo scoring", test_bingo_scoring},
         {"move generator", test_move_generator_helpers_and_output},
         {"move generator one tile cross play", test_move_generator_one_tile_cross_play},
+        {"move generator rejects truncated single tile main word",
+         test_move_generator_rejects_truncated_single_tile_main_word},
         {"move generator blank variants", test_move_generator_blank_variants},
     };
 

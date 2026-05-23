@@ -10,6 +10,8 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+find_package(Threads REQUIRED)
+
 add_library(scrabble_engine
     src/board.cpp
     src/game.cpp
@@ -26,6 +28,7 @@ target_include_directories(scrabble_engine
 )
 
 target_compile_features(scrabble_engine PUBLIC cxx_std_20)
+target_link_libraries(scrabble_engine PUBLIC Threads::Threads)
 
 if(MSVC)
     target_compile_options(scrabble_engine PRIVATE /W4)

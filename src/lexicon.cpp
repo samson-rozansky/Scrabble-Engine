@@ -86,21 +86,21 @@ int Lexicon::next_node_index(int node, int letter_index) const {
     if (node < 0 || node >= static_cast<int>(nodes_.size()) || letter_index < 0 || letter_index >= AlphabetSize) {
         return -1;
     }
-    return nodes_.at(static_cast<std::size_t>(node)).child.at(static_cast<std::size_t>(letter_index));
+    return nodes_[static_cast<std::size_t>(node)].child[static_cast<std::size_t>(letter_index)];
 }
 
 bool Lexicon::is_terminal_node(int node) const {
     if (node < 0 || node >= static_cast<int>(nodes_.size())) {
         return false;
     }
-    return nodes_.at(static_cast<std::size_t>(node)).terminal;
+    return nodes_[static_cast<std::size_t>(node)].terminal;
 }
 
 std::uint32_t Lexicon::child_mask(int node) const {
     if (node < 0 || node >= static_cast<int>(nodes_.size())) {
         return 0;
     }
-    return nodes_.at(static_cast<std::size_t>(node)).children_mask;
+    return nodes_[static_cast<std::size_t>(node)].children_mask;
 }
 
 Lexicon Lexicon::load_from_file(const std::string& path) {

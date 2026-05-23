@@ -346,18 +346,19 @@ MoveResult Game::preview_pass() const {
 
 void Game::apply_place(const Move& move, const MoveResult&) {
     const std::set<int> blank_positions(move.blank_positions.begin(), move.blank_positions.end());
+    const std::string word = Lexicon::normalize_word(move.word);
     const Step step = step_for(move.direction);
     auto& player = players_.at(static_cast<std::size_t>(current_player_));
 
     int placed = 0;
-    for (int i = 0; i < static_cast<int>(move.word.size()); ++i) {
+    for (int i = 0; i < static_cast<int>(word.size()); ++i) {
         const int row = move.row + step.row_delta * i;
         const int col = move.col + step.col_delta * i;
         if (board_.at(row, col).occupied()) {
             continue;
         }
         const bool blank = is_blank_position(blank_positions, i);
-        const char letter = Lexicon::normalize_word(move.word).at(static_cast<std::size_t>(i));
+        const char letter = word.at(static_cast<std::size_t>(i));
         player.rack.remove(blank ? '?' : letter);
         board_.place_tile(row, col, letter, blank);
         ++placed;

@@ -18,6 +18,7 @@
 namespace {
 
 using Clock = std::chrono::steady_clock;
+constexpr int MaxMoveThreads = 4;
 
 struct Options {
     std::string lexicon_path = "data/lexicons/en.txt";
@@ -27,6 +28,7 @@ struct Options {
     int max_turns = 500;
     int progress_every = 1;
     int turn_progress_every = 0;
+    int move_threads = 0;
 };
 
 struct TurnRecord {
@@ -261,6 +263,8 @@ Options parse_args(int argc, char** argv) {
             options.progress_every = std::stoi(need_value(arg));
         } else if (arg == "--turn-progress-every") {
             options.turn_progress_every = std::stoi(need_value(arg));
+        } else if (arg == "--threads") {
+            options.move_threads = std::stoi(need_value(arg));
         } else if (arg == "--help" || arg == "-h") {
             std::cout
                 << "Usage: greedy_benchmark [options]\n\n"
@@ -273,6 +277,7 @@ Options parse_args(int argc, char** argv) {
                 << "  --progress-every N   Update progress bar every N games; 0 disables (default 1)\n"
                 << "  --turn-progress-every N\n"
                 << "                       Print verbose per-turn state every N turns; 0 disables (default 0)\n"
+                << "  --threads N          Move generator worker threads; capped at 4, 0 auto (default 0)\n"
                 << "  --out DIR            Output directory (default benchmark_runs/latest)\n\n"
                 << "Outputs:\n"
                 << "  DIR/turns.csv        Per-turn timing/candidate/chosen-move rows\n"
@@ -294,6 +299,12 @@ Options parse_args(int argc, char** argv) {
     }
     if (options.turn_progress_every < 0) {
         options.turn_progress_every = 0;
+    }
+    if (options.move_threads < 0) {
+        options.move_threads = 0;
+    }
+    if (options.move_threads > MaxMoveThreads) {
+        options.move_threads = MaxMoveThreads;
     }
     return options;
 }
@@ -359,6 +370,8 @@ int main(int argc, char** argv) {
         std::cout << "Loading lexicon: " << options.lexicon_path << '\n';
         const scrabble::Lexicon lexicon = scrabble::Lexicon::load_from_file(options.lexicon_path);
         std::cout << "Loaded " << lexicon.size() << " words\n";
+        std::cout << "Move generation threads: " << options.move_threads
+                  << (options.move_threads == 0 ? " (auto, max 4)" : " (max 4)") << '\n';
 
         std::ofstream turns_out(std::filesystem::path(options.out_dir) / "turns.csv");
         std::ofstream games_out(std::filesystem::path(options.out_dir) / "games.csv");
@@ -392,7 +405,8 @@ int main(int argc, char** argv) {
                 turn.rack_before = game.current_player().rack.to_string();
 
                 const auto started = Clock::now();
-                const auto search = generator.generate_ranked(game, 1, false);
+                const auto search = generator.generate_ranked(game, 1, false,
+                                                              static_cast<std::size_t>(options.move_threads));
                 const auto finished = Clock::now();
                 turn.elapsed_ms = std::chrono::duration<double, std::milli>(finished - started).count();
                 turn.legal_moves = static_cast<int>(search.legal_count);

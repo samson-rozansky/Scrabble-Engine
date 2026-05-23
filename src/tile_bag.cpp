@@ -18,7 +18,7 @@ int TileRack::count_index(int index) const {
     if (index < 0 || index > BlankTileIndex) {
         return 0;
     }
-    return counts_.at(static_cast<std::size_t>(index));
+    return counts_[static_cast<std::size_t>(index)];
 }
 
 bool TileRack::contains_tiles(std::string_view tiles) const {
@@ -61,10 +61,10 @@ bool TileRack::remove(char tile) {
 }
 
 bool TileRack::remove_index(int index) {
-    if (index < 0 || index > BlankTileIndex || counts_.at(static_cast<std::size_t>(index)) == 0) {
+    if (index < 0 || index > BlankTileIndex || counts_[static_cast<std::size_t>(index)] == 0) {
         return false;
     }
-    --counts_.at(static_cast<std::size_t>(index));
+    --counts_[static_cast<std::size_t>(index)];
     --size_;
     return true;
 }
