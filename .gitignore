@@ -1,5 +1,7 @@
 build/
 build-*/
 benchmark_runs/
+training_runs/
+wandb/
 data/lexicons/
 .DS_Store

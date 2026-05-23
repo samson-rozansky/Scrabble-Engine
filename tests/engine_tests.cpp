@@ -1,6 +1,8 @@
 #include "scrabble/game.hpp"
 #include "scrabble/move_generator.hpp"
+#include "scrabble/stochastic_bot.hpp"
 
+#include <array>
 #include <cstdlib>
 #include <iostream>
 #include <sstream>
@@ -60,6 +62,14 @@ bool same_legal_move(const scrabble::LegalMove& lhs, const scrabble::LegalMove& 
            lhs.bingo == rhs.bingo;
 }
 
+int count_sum(const std::array<int, 27>& counts) {
+    int total = 0;
+    for (int count : counts) {
+        total += count;
+    }
+    return total;
+}
+
 void test_board_premiums() {
     CHECK(scrabble::standard_premium_at(7, 7) == scrabble::Premium::DoubleWord);
     CHECK(scrabble::standard_premium_at(0, 0) == scrabble::Premium::TripleWord);
@@ -85,6 +95,13 @@ void test_tile_bag_distribution_and_rack() {
     CHECK_EQ(rack.remaining_score(), 2);
     CHECK(rack.remove_tiles("A?"));
     CHECK_EQ(rack.to_string(), "E");
+
+    std::array<int, 27> counts{};
+    counts.at(0) = 2;
+    scrabble::TileBag sampled_bag(counts, 3);
+    CHECK_EQ(sampled_bag.remaining(), 2);
+    CHECK_EQ(sampled_bag.count('A'), 2);
+    CHECK_EQ(sampled_bag.draw(2), std::string("AA"));
 }
 
 void test_lexicon_loading() {
@@ -171,6 +188,90 @@ void test_bingo_scoring() {
     CHECK(result.legal);
     CHECK(result.bingo);
     CHECK_EQ(result.score_delta, 66);
+}
+
+void test_game_snapshot_round_trip() {
+    const auto lexicon = make_lexicon();
+    auto game = make_game(lexicon, {"HELLOAB", "AXCDEFG"});
+    auto clone = scrabble::Game(lexicon, game.snapshot());
+
+    const auto original_result = game.apply_move(scrabble::Move::place(7, 7, scrabble::Direction::Across, "HELLO"));
+    const auto clone_result = clone.apply_move(scrabble::Move::place(7, 7, scrabble::Direction::Across, "HELLO"));
+    CHECK(original_result.legal);
+    CHECK(clone_result.legal);
+    CHECK_EQ(game.players().at(0).score, clone.players().at(0).score);
+    CHECK_EQ(game.players().at(0).rack.to_string(), clone.players().at(0).rack.to_string());
+    CHECK_EQ(game.bag().remaining(), clone.bag().remaining());
+    CHECK_EQ(game.board().rows_string(), clone.board().rows_string());
+}
+
+void test_public_observation_and_encoding() {
+    const auto lexicon = make_lexicon();
+    auto game = make_game(lexicon, {"HELLOAB", "AXCDEFG"});
+
+    const auto observation = scrabble::make_public_observation(game);
+    CHECK_EQ(observation.own_rack.to_string(), std::string("ABEHLLO"));
+    CHECK_EQ(observation.bag_remaining, game.bag().remaining());
+    CHECK_EQ(observation.opponent_rack_size, scrabble::RackSize);
+    CHECK_EQ(count_sum(observation.unseen_tile_counts),
+             observation.bag_remaining + observation.opponent_rack_size);
+    CHECK_EQ(observation.unseen_tile_counts.at(0), 8);
+
+    const auto encoded = scrabble::encode_observation(observation);
+    CHECK_EQ(encoded.size(), scrabble::observation_feature_count());
+}
+
+void test_stochastic_bot_returns_legal_move() {
+    const auto lexicon = make_lexicon();
+    auto game = make_game(lexicon, {"AEIRSTU", "AXCDEFG"});
+    scrabble::StochasticSearchConfig config;
+    config.seed = 11;
+    config.candidate_limit = 4;
+    config.exchange_candidate_limit = 0;
+    config.simulations = 8;
+    config.rollout_plies = 1;
+    scrabble::StochasticSearchBot bot(config);
+
+    const auto result = bot.choose_move(game);
+    CHECK(result.has_place_move);
+    CHECK(result.best_move.type == scrabble::MoveType::Place);
+    CHECK(game.preview_move(result.best_move).legal);
+    CHECK(result.simulations_run >= config.simulations);
+
+    int visits = 0;
+    for (const auto& candidate : result.candidates) {
+        visits += candidate.visits;
+    }
+    CHECK_EQ(static_cast<std::size_t>(visits), result.simulations_run);
+}
+
+void test_stochastic_bot_includes_exchange_candidates() {
+    const auto lexicon = make_lexicon();
+    auto game = make_game(lexicon, {"BCDFGHJ", "AEIRSTU"});
+    scrabble::StochasticSearchConfig config;
+    config.seed = 12;
+    config.candidate_limit = 4;
+    config.exchange_candidate_limit = 8;
+    config.simulations = 4;
+    config.rollout_plies = 0;
+    scrabble::StochasticSearchBot bot(config);
+
+    const auto result = bot.choose_move(game);
+    CHECK(!result.has_place_move);
+
+    bool found_exchange = false;
+    bool found_pass = false;
+    for (const auto& candidate : result.candidates) {
+        if (candidate.legal_move.move.type == scrabble::MoveType::Exchange) {
+            found_exchange = true;
+            CHECK(game.preview_move(candidate.legal_move.move).legal);
+        }
+        if (candidate.legal_move.move.type == scrabble::MoveType::Pass) {
+            found_pass = true;
+        }
+    }
+    CHECK(found_exchange);
+    CHECK(found_pass);
 }
 
 void test_move_generator_helpers_and_output() {
@@ -298,6 +399,10 @@ int main() {
         {"cross word scoring", test_cross_word_scoring},
         {"exchange and scoreless end", test_exchange_and_scoreless_end},
         {"bingo scoring", test_bingo_scoring},
+        {"game snapshot round trip", test_game_snapshot_round_trip},
+        {"public observation and encoding", test_public_observation_and_encoding},
+        {"stochastic bot returns legal move", test_stochastic_bot_returns_legal_move},
+        {"stochastic bot includes exchange candidates", test_stochastic_bot_includes_exchange_candidates},
         {"move generator", test_move_generator_helpers_and_output},
         {"move generator one tile cross play", test_move_generator_one_tile_cross_play},
         {"move generator rejects truncated single tile main word",

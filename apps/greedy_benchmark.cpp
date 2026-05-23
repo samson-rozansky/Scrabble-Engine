@@ -1,5 +1,6 @@
 #include "scrabble/game.hpp"
 #include "scrabble/move_generator.hpp"
+#include "scrabble/stochastic_bot.hpp"
 
 #include <chrono>
 #include <algorithm>
@@ -20,6 +21,11 @@ namespace {
 using Clock = std::chrono::steady_clock;
 constexpr int MaxMoveThreads = 4;
 
+enum class BotKind {
+    Greedy,
+    Stochastic,
+};
+
 struct Options {
     std::string lexicon_path = "data/lexicons/en.txt";
     std::string out_dir = "benchmark_runs/latest";
@@ -29,6 +35,13 @@ struct Options {
     int progress_every = 1;
     int turn_progress_every = 0;
     int move_threads = 0;
+    BotKind player0_bot = BotKind::Greedy;
+    BotKind player1_bot = BotKind::Greedy;
+    std::size_t stochastic_candidates = 20;
+    std::size_t stochastic_exchange_candidates = 128;
+    std::size_t stochastic_simulations = 200;
+    std::size_t stochastic_rollout_plies = 4;
+    std::uint32_t stochastic_seed = 1;
 };
 
 struct TurnRecord {
@@ -153,9 +166,35 @@ std::string format_duration(double seconds) {
     return out.str();
 }
 
+BotKind parse_bot_kind(std::string value) {
+    for (char& c : value) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    if (value == "greedy") {
+        return BotKind::Greedy;
+    }
+    if (value == "stochastic" || value == "mcts") {
+        return BotKind::Stochastic;
+    }
+    throw std::invalid_argument("bot must be greedy or stochastic");
+}
+
+std::string bot_name(BotKind kind, int player_index) {
+    switch (kind) {
+    case BotKind::Greedy:
+        return "Greedy Bot " + std::to_string(player_index + 1);
+    case BotKind::Stochastic:
+        return "Stochastic Bot " + std::to_string(player_index + 1);
+    }
+    return "Bot " + std::to_string(player_index + 1);
+}
+
 std::string move_summary(const TurnRecord& turn) {
     if (turn.move_type == "pass") {
         return "pass";
+    }
+    if (turn.move_type == "exchange") {
+        return "exchange " + turn.word;
     }
     std::ostringstream out;
     out << turn.coord << ' ' << turn.direction << ' ' << turn.word << " +" << turn.score_delta;
@@ -265,10 +304,24 @@ Options parse_args(int argc, char** argv) {
             options.turn_progress_every = std::stoi(need_value(arg));
         } else if (arg == "--threads") {
             options.move_threads = std::stoi(need_value(arg));
+        } else if (arg == "--player0") {
+            options.player0_bot = parse_bot_kind(need_value(arg));
+        } else if (arg == "--player1") {
+            options.player1_bot = parse_bot_kind(need_value(arg));
+        } else if (arg == "--stochastic-candidates") {
+            options.stochastic_candidates = static_cast<std::size_t>(std::stoul(need_value(arg)));
+        } else if (arg == "--stochastic-exchanges") {
+            options.stochastic_exchange_candidates = static_cast<std::size_t>(std::stoul(need_value(arg)));
+        } else if (arg == "--stochastic-sims") {
+            options.stochastic_simulations = static_cast<std::size_t>(std::stoul(need_value(arg)));
+        } else if (arg == "--stochastic-rollout-plies") {
+            options.stochastic_rollout_plies = static_cast<std::size_t>(std::stoul(need_value(arg)));
+        } else if (arg == "--stochastic-seed") {
+            options.stochastic_seed = static_cast<std::uint32_t>(std::stoul(need_value(arg)));
         } else if (arg == "--help" || arg == "-h") {
             std::cout
                 << "Usage: greedy_benchmark [options]\n\n"
-                << "Runs deterministic Greedy Bot 1 vs Greedy Bot 2 games and writes CSVs.\n\n"
+                << "Runs greedy and stochastic bot games and writes CSVs.\n\n"
                 << "Options:\n"
                 << "  --lexicon PATH       Newline-delimited word list (default data/lexicons/en.txt)\n"
                 << "  --games N            Number of games (default 1000)\n"
@@ -278,6 +331,16 @@ Options parse_args(int argc, char** argv) {
                 << "  --turn-progress-every N\n"
                 << "                       Print verbose per-turn state every N turns; 0 disables (default 0)\n"
                 << "  --threads N          Move generator worker threads; capped at 4, 0 auto (default 0)\n"
+                << "  --player0 KIND       greedy or stochastic (default greedy)\n"
+                << "  --player1 KIND       greedy or stochastic (default greedy)\n"
+                << "  --stochastic-candidates N\n"
+                << "                       Root legal moves retained for stochastic search (default 20)\n"
+                << "  --stochastic-exchanges N\n"
+                << "                       Exchange candidates retained for stochastic search (default 128)\n"
+                << "  --stochastic-sims N  Root ISMCTS simulations per stochastic move (default 200)\n"
+                << "  --stochastic-rollout-plies N\n"
+                << "                       Greedy rollout plies after each sampled root move (default 4)\n"
+                << "  --stochastic-seed N  Stochastic search seed mixed with public observations (default 1)\n"
                 << "  --out DIR            Output directory (default benchmark_runs/latest)\n\n"
                 << "Outputs:\n"
                 << "  DIR/turns.csv        Per-turn timing/candidate/chosen-move rows\n"
@@ -305,6 +368,9 @@ Options parse_args(int argc, char** argv) {
     }
     if (options.move_threads > MaxMoveThreads) {
         options.move_threads = MaxMoveThreads;
+    }
+    if (options.stochastic_candidates == 0) {
+        throw std::invalid_argument("--stochastic-candidates must be positive");
     }
     return options;
 }
@@ -372,6 +438,15 @@ int main(int argc, char** argv) {
         std::cout << "Loaded " << lexicon.size() << " words\n";
         std::cout << "Move generation threads: " << options.move_threads
                   << (options.move_threads == 0 ? " (auto, max 4)" : " (max 4)") << '\n';
+        std::cout << "Players: " << bot_name(options.player0_bot, 0)
+                  << " vs " << bot_name(options.player1_bot, 1) << '\n';
+        if (options.player0_bot == BotKind::Stochastic || options.player1_bot == BotKind::Stochastic) {
+            std::cout << "Stochastic search: candidates=" << options.stochastic_candidates
+                      << " exchanges=" << options.stochastic_exchange_candidates
+                      << " sims=" << options.stochastic_simulations
+                      << " rollout_plies=" << options.stochastic_rollout_plies
+                      << " seed=" << options.stochastic_seed << '\n';
+        }
 
         std::ofstream turns_out(std::filesystem::path(options.out_dir) / "turns.csv");
         std::ofstream games_out(std::filesystem::path(options.out_dir) / "games.csv");
@@ -382,13 +457,21 @@ int main(int argc, char** argv) {
         write_game_header(games_out);
 
         scrabble::MoveGenerator generator;
+        scrabble::StochasticSearchConfig stochastic_config;
+        stochastic_config.seed = options.stochastic_seed;
+        stochastic_config.candidate_limit = options.stochastic_candidates;
+        stochastic_config.exchange_candidate_limit = options.stochastic_exchange_candidates;
+        stochastic_config.simulations = options.stochastic_simulations;
+        stochastic_config.rollout_plies = options.stochastic_rollout_plies;
+        stochastic_config.move_threads = static_cast<std::size_t>(options.move_threads);
+        scrabble::StochasticSearchBot stochastic_bot(stochastic_config);
         const auto suite_started = Clock::now();
         SuiteStats suite_stats;
 
         for (int game_index = 0; game_index < options.games; ++game_index) {
             const std::uint32_t seed = options.base_seed + static_cast<std::uint32_t>(game_index);
             scrabble::GameConfig config;
-            config.player_names = {"Greedy Bot 1", "Greedy Bot 2"};
+            config.player_names = {bot_name(options.player0_bot, 0), bot_name(options.player1_bot, 1)};
             config.seed = seed;
             scrabble::Game game(lexicon, config);
 
@@ -403,30 +486,48 @@ int main(int argc, char** argv) {
                 turn.turn_index = turn_index;
                 turn.player_index = game.current_player_index();
                 turn.rack_before = game.current_player().rack.to_string();
+                const BotKind bot_kind = turn.player_index == 0 ? options.player0_bot : options.player1_bot;
 
                 const auto started = Clock::now();
-                const auto search = generator.generate_ranked(game, 1, false,
-                                                              static_cast<std::size_t>(options.move_threads));
+                scrabble::Move chosen_move = scrabble::Move::pass();
+                std::size_t legal_count = 0;
+                if (bot_kind == BotKind::Greedy) {
+                    const auto search = generator.generate_ranked(game, 1, false,
+                                                                  static_cast<std::size_t>(options.move_threads));
+                    legal_count = search.legal_count;
+                    if (!search.moves.empty()) {
+                        chosen_move = search.moves.front().move;
+                    }
+                } else {
+                    const auto search = stochastic_bot.choose_move(game);
+                    legal_count = search.legal_count;
+                    chosen_move = search.best_move;
+                }
                 const auto finished = Clock::now();
                 turn.elapsed_ms = std::chrono::duration<double, std::milli>(finished - started).count();
-                turn.legal_moves = static_cast<int>(search.legal_count);
+                turn.legal_moves = static_cast<int>(legal_count);
                 turn.moves_per_second = turn.elapsed_ms > 0.0
                                             ? static_cast<double>(turn.legal_moves) / (turn.elapsed_ms / 1000.0)
                                             : 0.0;
 
                 scrabble::MoveResult result;
-                if (search.legal_count == 0) {
+                if (chosen_move.type == scrabble::MoveType::Pass) {
                     turn.move_type = "pass";
                     result = game.apply_move(scrabble::Move::pass());
                     ++game_record.passes;
                     hash_append(game_record.trace_hash, "pass");
+                } else if (chosen_move.type == scrabble::MoveType::Exchange) {
+                    turn.move_type = "exchange";
+                    turn.word = chosen_move.exchange_tiles;
+                    result = game.apply_move(chosen_move);
+                    hash_append(game_record.trace_hash, "exchange");
+                    hash_append(game_record.trace_hash, turn.word);
                 } else {
-                    const auto& best = search.moves.front();
                     turn.move_type = "place";
-                    turn.coord = coord_for(best.move);
-                    turn.direction = scrabble::to_string(best.move.direction);
-                    turn.word = display_word(best.move);
-                    result = game.apply_move(best.move);
+                    turn.coord = coord_for(chosen_move);
+                    turn.direction = scrabble::to_string(chosen_move.direction);
+                    turn.word = display_word(chosen_move);
+                    result = game.apply_move(chosen_move);
                     turn.score_delta = result.score_delta;
                     turn.bingo = result.bingo;
                     if (turn.bingo) {

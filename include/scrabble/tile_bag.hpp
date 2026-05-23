@@ -34,6 +34,7 @@ private:
 class TileBag {
 public:
     explicit TileBag(std::uint32_t seed = 1);
+    TileBag(std::array<int, 27> counts, std::uint32_t seed = 1);
 
     [[nodiscard]] int remaining() const { return remaining_; }
     [[nodiscard]] int count(char tile) const;

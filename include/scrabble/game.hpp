@@ -17,6 +17,15 @@ struct Player {
     int score = 0;
 };
 
+struct GameState {
+    Board board = Board::standard();
+    TileBag bag;
+    std::vector<Player> players;
+    int current_player = 0;
+    int consecutive_scoreless_turns = 0;
+    bool game_over = false;
+};
+
 struct GameConfig {
     std::vector<std::string> player_names = {"Player 1", "Player 2"};
     std::vector<std::string> initial_racks;
@@ -26,6 +35,7 @@ struct GameConfig {
 class Game {
 public:
     explicit Game(const Lexicon& lexicon, GameConfig config = {});
+    explicit Game(const Lexicon& lexicon, GameState state);
 
     [[nodiscard]] const Board& board() const { return board_; }
     [[nodiscard]] const TileBag& bag() const { return bag_; }
@@ -36,6 +46,7 @@ public:
     [[nodiscard]] bool game_over() const { return game_over_; }
     [[nodiscard]] int consecutive_scoreless_turns() const { return consecutive_scoreless_turns_; }
 
+    [[nodiscard]] GameState snapshot() const;
     [[nodiscard]] MoveResult preview_move(const Move& move) const;
     MoveResult apply_move(const Move& move);
 

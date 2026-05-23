@@ -18,6 +18,7 @@ add_library(scrabble_engine
     src/lexicon.cpp
     src/move.cpp
     src/move_generator.cpp
+    src/stochastic_bot.cpp
     src/tile.cpp
     src/tile_bag.cpp
 )
@@ -45,6 +46,9 @@ target_link_libraries(scrabble_cli PRIVATE scrabble_engine)
 
 add_executable(greedy_benchmark apps/greedy_benchmark.cpp)
 target_link_libraries(greedy_benchmark PRIVATE scrabble_engine)
+
+add_executable(self_play_data apps/self_play_data.cpp)
+target_link_libraries(self_play_data PRIVATE scrabble_engine)
 
 enable_testing()
 

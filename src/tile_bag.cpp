@@ -99,6 +99,16 @@ TileBag::TileBag(std::uint32_t seed)
     remaining_ = std::accumulate(counts_.begin(), counts_.end(), 0);
 }
 
+TileBag::TileBag(std::array<int, 27> counts, std::uint32_t seed)
+    : counts_(counts), rng_(seed) {
+    for (int count : counts_) {
+        if (count < 0) {
+            throw std::invalid_argument("tile bag counts cannot be negative");
+        }
+    }
+    remaining_ = std::accumulate(counts_.begin(), counts_.end(), 0);
+}
+
 int TileBag::count(char tile) const {
     const int index = tile_index(tile);
     if (index < 0) {

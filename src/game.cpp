@@ -7,6 +7,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
 namespace scrabble {
 
@@ -88,6 +89,33 @@ Game::Game(const Lexicon& lexicon, GameConfig config)
         }
         players_.push_back(player);
     }
+}
+
+Game::Game(const Lexicon& lexicon, GameState state)
+    : lexicon_(&lexicon),
+      board_(std::move(state.board)),
+      bag_(std::move(state.bag)),
+      players_(std::move(state.players)),
+      current_player_(state.current_player),
+      consecutive_scoreless_turns_(state.consecutive_scoreless_turns),
+      game_over_(state.game_over) {
+    if (players_.empty()) {
+        throw std::invalid_argument("game state must contain at least one player");
+    }
+    if (current_player_ < 0 || current_player_ >= static_cast<int>(players_.size())) {
+        throw std::invalid_argument("current player is outside player list");
+    }
+}
+
+GameState Game::snapshot() const {
+    GameState state;
+    state.board = board_;
+    state.bag = bag_;
+    state.players = players_;
+    state.current_player = current_player_;
+    state.consecutive_scoreless_turns = consecutive_scoreless_turns_;
+    state.game_over = game_over_;
+    return state;
 }
 
 MoveResult Game::preview_move(const Move& move) const {

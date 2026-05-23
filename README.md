@@ -12,7 +12,9 @@ A C++20 Scrabble-like rules engine with a browser GUI, simple greedy bots, and a
 - Browser GUI for human/manual play, bot-vs-human play, and bot-vs-bot play.
 - Terminal CLI for quick manual testing.
 - C API bridge for Python and future non-C++ clients.
-- Deterministic greedy-vs-greedy benchmark runner with CSV output and an HTML graph report.
+- Realistic-information stochastic search bot foundation with public observation encoding for future neural training.
+- Self-play JSONL generation and a PyTorch policy/value training script.
+- Deterministic greedy/stochastic benchmark runner with CSV output and an HTML graph report.
 - CTest coverage for scoring, legality, exchanges, blanks, cross words, generator helpers, and game-end behavior.
 
 The current move generator walks the lexicon trie from board anchor squares and prunes empty squares with cross-check masks. It is still simpler than a production GADDAG/KWG generator, but it avoids the old full-dictionary/full-board brute-force scan.
@@ -23,11 +25,15 @@ The current move generator walks the lexicon trie from board anchor squares and 
 include/scrabble/        Public C++ headers and C ABI
 src/                     C++ engine implementation
 apps/scrabble_cli.cpp    Terminal game runner
-apps/greedy_benchmark.cpp Deterministic greedy bot benchmark
+apps/greedy_benchmark.cpp Deterministic greedy/stochastic bot benchmark
+apps/self_play_data.cpp  Stochastic self-play JSONL dataset generator
 python/scrabble_web_gui.py Browser-based GUI server
 python/scrabble_gui.py   Legacy Tkinter GUI, not recommended on macOS 26
+python/train_scrabble_model.py PyTorch policy/value trainer for self-play JSONL
 scripts/run_web_gui.sh   Launch the browser GUI
 scripts/run_greedy_benchmark.sh Build/run benchmark and generate report
+scripts/run_self_play_training.sh Generate self-play data and train a model
+scripts/run_continuous_training.sh Keep generating self-play data and training until stopped
 scripts/plot_benchmark.py Generate benchmark HTML graphs from CSV
 scripts/run_thread_scaling_benchmark.sh Run thread-count timing comparison
 tests/                   C++ tests and tiny test lexicon
@@ -61,6 +67,7 @@ Useful targets:
 cmake --build build --target scrabble_cli
 cmake --build build --target scrabble_c_api
 cmake --build build --target greedy_benchmark
+cmake --build build --target self_play_data
 cmake --build build --target engine_tests
 ```
 
@@ -135,6 +142,62 @@ Use lowercase letters in a `play` word to mark blank tiles.
 
 They are intentionally separate labels so future trained or heuristic bots can replace either slot without changing the UI.
 
+## Stochastic Search Bot
+
+The engine also includes a first AlphaZero-style stepping stone: `StochasticSearchBot`. It builds a public observation from the board, current rack, scores, bag size, opponent rack size, pass state, premiums, and unseen tile pool. It does not use the opponent rack letters or exact true bag contents.
+
+For each move, it keeps a ranked root candidate set of placements plus exchange/pass options, samples plausible hidden worlds from the public unseen-tile pool, applies candidate moves into those worlds, samples refill draws through the simulated bag, runs short greedy rollouts, and chooses by root visit counts. The same observation can be encoded as a fixed float vector for a future PyTorch value/policy model.
+
+Benchmark it against greedy with:
+
+```sh
+PLAYER0=stochastic PLAYER1=greedy GAMES=50 ./scripts/run_greedy_benchmark.sh
+```
+
+## Training
+
+Generate self-play examples and train the first PyTorch policy/value model with:
+
+```sh
+GAMES=10 SIMS=32 EPOCHS=2 DEVICE=auto ./scripts/run_self_play_training.sh
+```
+
+The self-play generator writes JSONL rows with the public observation feature vector, candidate actions, MCTS visit counts, and final score-spread target. The trainer learns a value head for final spread and a variable-candidate policy head over the legal candidates generated for each position. `DEVICE=auto` uses PyTorch MPS on Apple silicon when `torch.backends.mps.is_available()` is true; use `DEVICE=mps` to require the Apple GPU.
+
+To track training in Weights & Biases, install and log in once:
+
+```sh
+python3 -m pip install wandb
+wandb login
+```
+
+Then enable logging:
+
+```sh
+WANDB=1 WANDB_PROJECT=scrabble-engine GAMES=10 SIMS=32 EPOCHS=2 ./scripts/run_self_play_training.sh
+```
+
+The trainer logs epoch loss, policy loss, value loss, selected device, run config, and the final `model.pt` artifact. Use `WANDB_MODE=offline` to collect a local W&B run without uploading immediately.
+
+For continuous training, run:
+
+```sh
+GAMES_PER_ITER=5 SIMS=32 EPOCHS_PER_ITER=1 ./scripts/run_continuous_training.sh
+```
+
+This keeps appending self-play examples to `OUT_DIR/examples.jsonl`, resumes training from `OUT_DIR/model.pt`, and logs into the same W&B run using `WANDB_RUN_ID`. Stop it with `Ctrl-C`, or from another terminal:
+
+```sh
+touch training_runs/continuous_TIMESTAMP/STOP
+```
+
+Useful lower-level commands:
+
+```sh
+./build/self_play_data --lexicon data/lexicons/en.txt --out training_runs/self_play/examples.jsonl --games 100
+python3 python/train_scrabble_model.py --data training_runs/self_play/examples.jsonl --out training_runs/self_play/model.pt --wandb
+```
+
 ## Legal Move Generation
 
 `MoveGenerator::generate(game)` uses an anchor-driven trie search. The old implementation tried every dictionary word at every board start in both directions, then called `Game::preview_move` to reject almost all candidates. That shape was roughly:
@@ -179,7 +242,7 @@ The generator currently caps `thread_count` at 4. Parallel search uses a lock-fr
 
 ## Benchmarking
 
-Run deterministic greedy-vs-greedy games and generate an HTML graph report:
+Run deterministic bot games and generate an HTML graph report:
 
 ```sh
 GAMES=1000 BASE_SEED=1 ./scripts/run_greedy_benchmark.sh
@@ -202,6 +265,13 @@ OUT         Output directory, default benchmark_runs/greedy_TIMESTAMP
 TURN_PROGRESS_EVERY  Print verbose per-turn state every N turns, default 0
 GAME_PROGRESS_EVERY  Update the progress bar every N games, default 1
 MOVE_THREADS  Move generator worker threads; capped at 4, 0 auto, default 0
+PLAYER0     greedy or stochastic, default greedy
+PLAYER1     greedy or stochastic, default greedy
+STOCHASTIC_CANDIDATES  Root placements retained by stochastic search, default 20
+STOCHASTIC_EXCHANGES   Exchange candidates retained by stochastic search, default 128
+STOCHASTIC_SIMS        Root stochastic simulations per move, default 200
+STOCHASTIC_ROLLOUT_PLIES  Greedy rollout plies after each sampled root move, default 4
+STOCHASTIC_SEED        Stochastic search seed mixed with public observations, default 1
 ```
 
 While the benchmark runs, it updates a single progress bar with games completed, games remaining, elapsed time, ETA, average turn time, passes, and bingos. Set `TURN_PROGRESS_EVERY=N` only when you want verbose per-turn debug lines with game/turn, rack, legal moves, chosen move, score, and timing details.
@@ -212,7 +282,7 @@ The benchmark writes:
 - `games.csv`: one row per game with final scores, spread, winner, pass/bingo counts, total legal moves searched, total search time, average turn time, average moves/sec, `trace_hash`, and whether the max-turn cap was hit.
 - `index.html`: graphs for average moves/sec per turn, average time per turn, average legal candidates per turn, pass rate, board fill, and game total search-time distribution.
 
-Each game uses seed `BASE_SEED + game_index`, so starting racks and tile draws are reproducible. If two greedy implementations use the same rules and tie-break, their chosen-move sequence should match for the same seeds. Compare `trace_hash` first; if hashes match, timing is the meaningful difference.
+Each game uses seed `BASE_SEED + game_index`, so starting racks and tile draws are reproducible. If two implementations use the same rules, tie-breaks, and stochastic-search seed, their chosen-move sequence should match for the same seeds. Compare `trace_hash` first; if hashes match, timing is the meaningful difference.
 
 To compare move-generation thread counts, run:
 
@@ -234,19 +304,19 @@ Important C++ boundaries:
 - `MoveGenerator::anchor_squares` and `MoveGenerator::cross_check_mask` expose the same primitives used by the optimized generator.
 - `scrabble_c_api` exposes an opaque C ABI used by Python.
 
-The current Python GUI uses `ctypes` against `scrabble_c_api`. Future training code can either keep using this C ABI for simple orchestration or move to `pybind11` once the core engine stabilizes.
+The current Python GUI uses `ctypes` against `scrabble_c_api`. Training currently uses the C++ `self_play_data` executable for high-throughput example generation and PyTorch for model fitting.
 
 ## Current Limitations
 
 - Move generation is optimized around anchors and cross checks, but it is not yet a compact GADDAG/KWG implementation.
-- Greedy bots only maximize immediate score. They do not evaluate rack leave, board defense, win probability, simulations, or endgames.
+- Greedy bots only maximize immediate score. The stochastic bot adds sampled hidden-state search, but the trained PyTorch model is not yet wired back into gameplay inference.
 - No official Scrabble/NWL/CSW list is bundled because those word lists have licensing restrictions.
 - The browser GUI is for inspection and manual play, not high-throughput training.
 
 ## Next Good Steps
 
 - Replace the trie-backed generator with a compact GADDAG/KWG representation.
+- Wire the trained PyTorch policy/value model back into stochastic search for neural priors and leaf evaluation.
+- Add batched model inference so search can evaluate many leaf states efficiently.
 - Add leave-value evaluation so greedy scoring can become equity scoring.
-- Add a fast self-play runner that records training examples.
-- Add Python bindings/data export for policy-value model experiments.
-- Add benchmark comparison mode for multiple move-generator implementations.
+- Add benchmark comparison mode for trained model checkpoints.
